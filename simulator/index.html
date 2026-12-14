@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PokéCharm · Simulador</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#151d24;color:#f3f5df;font:16px system-ui;display:grid;justify-items:center;gap:12px;padding:12px}
+main{width:min(410px,100%);min-height:502px;background:#223b37;border:6px solid #34474a;border-radius:28px;padding:14px;box-shadow:0 8px 32px #0006}
+header{display:flex;justify-content:space-between;align-items:center}h1,h2,p{margin:8px 0}.scene{height:170px;border-radius:20px;background:linear-gradient(#598a80,#284c3d);display:grid;place-items:center;overflow:hidden}
+.pet{font-size:85px;animation:bob 2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-9px)}}button{font:inherit;border:0;border-radius:10px;background:#b9d9a6;color:#20362b;min-height:44px;padding:8px;cursor:pointer}nav,.actions{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:10px}
+label{display:grid;grid-template-columns:80px 1fr 38px;gap:5px;align-items:center;font-size:13px}progress{width:100%;accent-color:#a8d7a1}input{max-width:100%;padding:10px;border-radius:8px}#status{font-size:13px;color:#e9d99d}li{overflow-wrap:anywhere}small{color:#b8c9c0}
+</style>
+<main>
+<header><strong>POKÉCHARM</strong><span id="clock"></span></header>
+<section id="home"><div class="scene"><div class="pet" id="pet">🐲</div></div><h2 id="name"></h2><small id="level"></small><div id="stats"></div>
+<div class="actions"><button data-action="food">Comer</button><button data-action="fun">Jugar</button><button data-action="rest">Dormir</button></div></section>
+<section id="collection" hidden><h2>Colección</h2><div id="creatures"></div></section>
+<section id="gifts" hidden><h2>Regalos</h2><input id="token" type="password" autocomplete="off" placeholder="Token dispositivo"><button id="sync">Sincronizar</button><p id="status"></p><ul id="inbox"></ul></section>
+<nav><button data-page="home">Inicio</button><button data-page="collection">Colección</button><button data-page="gifts">Regalos</button></nav>
+</main><small>Simulador web independiente · No es el firmware LVGL.</small>
+<script>
+// Estado local: las necesidades no matan al compañero. Persistir antes de ACK.
+const key="pokecharm-demo-v1", initial={food:80,fun:80,rest:80,xp:0,last:Date.now(),active:0,creatures:[{name:"Brasa",element:"fuego",icon:"🐲"},{name:"Brote",element:"planta",icon:"🌱"},{name:"Nimbo",element:"aire",icon:"🐦"}],gifts:[]};
+let state;try{state=JSON.parse(localStorage.getItem(key))||initial}catch{state=initial}
+const el=id=>document.getElementById(id);
+function save(next){localStorage.setItem(key,JSON.stringify(next));state=next}
+function tick(){const now=Date.now(),n=Math.min(24,Math.max(0,Math.floor((now-state.last)/3600000)));if(n){const next={...state,last:now};for(const k of ["food","fun","rest"])next[k]=Math.max(10,next[k]-n*3);save(next)}}
+function render(){tick();const c=state.creatures[state.active]||state.creatures[0];el("pet").textContent=c.icon||"🥚";el("name").textContent=c.name;el("level").textContent="Nivel "+(1+Math.floor(state.xp/20))+" · "+c.element;
+el("stats").replaceChildren();for(const [k,label] of [["food","Hambre"],["fun","Felicidad"],["rest","Energía"]]){const l=document.createElement("label"),p=document.createElement("progress");p.max=100;p.value=state[k];l.append(label,p,state[k]+"%");el("stats").append(l)}
+el("creatures").replaceChildren();state.creatures.forEach((c,i)=>{const b=document.createElement("button");b.textContent=(c.icon||"🥚")+" "+c.name+" · "+c.element;b.style.margin="4px";b.onclick=()=>{save({...state,active:i});show("home")};el("creatures").append(b)});
+el("inbox").replaceChildren();for(const gift of state.gifts.slice().reverse()){const li=document.createElement("li");li.textContent=(gift.creature?gift.creature.name+" — ":"")+gift.message;el("inbox").append(li)}}
+function show(page){for(const id of ["home","collection","gifts"])el(id).hidden=id!==page;render()}
+document.querySelectorAll("[data-page]").forEach(b=>b.onclick=()=>show(b.dataset.page));document.querySelectorAll("[data-action]").forEach(b=>b.onclick=()=>{const k=b.dataset.action;save({...state,[k]:Math.min(100,state[k]+12),xp:state.xp+2});render()});
+el("sync").onclick=async()=>{const token=el("token").value,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"};el("sync").disabled=true;try{const res=await fetch("/v1/device/inbox",{headers,cache:"no-store"});if(!res.ok)throw Error("HTTP "+res.status);const data=await res.json();if(data.version!==1||!Array.isArray(data.gifts))throw Error("Protocolo inválido");
+for(const g of data.gifts){if(typeof g.id!=="string"||!["message","creature"].includes(g.kind)||typeof g.message!=="string"||(g.kind==="creature"&&(!g.creature||typeof g.creature.name!=="string"||typeof g.creature.element!=="string")))throw Error("Regalo inválido");
+if(!state.gifts.some(x=>x.id===g.id)){const next={...state,gifts:[...state.gifts,g],creatures:g.kind==="creature"?[...state.creatures,{...g.creature,icon:"🥚"}]:state.creatures};save(next)}
+const ack=await fetch("/v1/device/ack",{method:"POST",headers,body:JSON.stringify({id:g.id})});if(!ack.ok)throw Error("ACK pendiente")}
+el("status").textContent=data.gifts.length+" regalos sincronizados";render()}catch(e){el("status").textContent="Sincronización pendiente: "+e.message}finally{el("sync").disabled=false}};
+function clock(){el("clock").textContent=new Date().toLocaleTimeString("es-CL",{hour:"2-digit",minute:"2-digit"})}clock();setInterval(clock,1000);render();
+</script></html>
